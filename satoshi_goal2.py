@@ -18,7 +18,7 @@ EXPENSES = {
 }
 
 # Next Package Tracker Config ($1.99 promo + 7% tax = $2.13)
-NEXT_PACKAGE_USD = 2.13
+NEXT_PACKAGE_USD = 9.34
 SPREAD_BUFFER = 0.08
 FLEET_DAILY_SATS = 551.88
 APP_CAP_SATS = 2500
