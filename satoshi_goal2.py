@@ -13,8 +13,6 @@ except ImportError:
 
 # Monthly Expenses (USD)
 EXPENSES = {
-    "Adderall": 15.00,
-    "Zyprexa": 11.54,
     "Crunchyroll": 9.99,
     "Insurance": 6.50,
     "Celexa": 2.84,
