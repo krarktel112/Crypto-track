@@ -13,7 +13,6 @@ except ImportError:
 
 # Monthly Expenses (USD)
 EXPENSES = {
-    "Crunchyroll": 9.99,
     "Insurance": 6.50,
     "Celexa": 2.84,
 }
