@@ -13,7 +13,6 @@ except ImportError:
 
 # Monthly Expenses (USD)
 EXPENSES = {
-    "Insurance": 6.50,
     "Celexa": 2.84,
 }
 
