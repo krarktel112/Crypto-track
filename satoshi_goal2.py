@@ -13,7 +13,9 @@ except ImportError:
 
 # Monthly Expenses (USD)
 EXPENSES = {
+    "Lemonade": 6.5,
     "Celexa": 2.84,
+  
 }
 
 # Next Package Tracker Config ($1.99 promo + 7% tax = $2.13)
