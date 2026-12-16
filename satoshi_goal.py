@@ -294,6 +294,7 @@ def calculate_satoshi_goals(
   print("=" * 40)
   print(f"BTC Spot:   ${btc_price:,.2f} ({price_source})")
   print(f"Rate:       {sats_per_dollar:,} sats / $1.00")
+  print(f"Rate:       {sats_per_dollar:,} sats / $2.13")
   print(
       f"Progress:   Day {current_day} of {days_in_month} ({days_remaining}"
       " left)"
