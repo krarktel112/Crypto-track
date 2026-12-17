@@ -25,7 +25,6 @@ EXPENSES = {
     "Crunchyroll": 9.99,
     "Insurance": 6.50,
     "Celexa": 2.84,
-    "Promo": 2.13,
 }
 
 # Fleet & March 2027 Cash Ramp Config
