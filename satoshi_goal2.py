@@ -28,7 +28,7 @@ EXPENSES = {
 }
 
 # Fleet & March 2027 Cash Ramp Config
-FLEET_DAILY_SATS = 412.12
+FLEET_DAILY_SATS = 430.19
 MARCH_RAMP_START = datetime(2027, 3, 1)
 MARCH_MONTHLY_SATS_BOOST = 419.00  # 25 CloudMineX (+9.97/d) + 25 Zoxni (+6.79/d)
 
