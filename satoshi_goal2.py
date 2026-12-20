@@ -15,16 +15,14 @@ except ImportError:
 EXPENSES = {
     "Rent": 863,
     "Utilities": 36.76,
-    "Loan (Toget": 134.02,
     "Electric": 133.00,
     "Food": 121.08,
     "Personal / A": 80.00,
-    "Pawn": 29.90,
     "Adderall": 15.00,
-    "Zyprexa": 11.54,
+    "Zyprexa": 10.85,
     "Crunchyroll": 9.99,
     "Insurance": 6.50,
-    "Celexa": 2.84,
+    "Celexa": 2.47,
 }
 
 # Fleet & March 2027 Cash Ramp Config
