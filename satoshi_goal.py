@@ -280,7 +280,6 @@ def calculate_satoshi_goals(
   if btc_price is None or price_source is None:
     btc_price, price_source = get_live_btc_price()
   sats_per_dollar = round(SATS_PER_BTC / btc_price)
-  sats_per_dollar2 = round((SATS_PER_BTC * 2.13) / btc_price)
   
   total_monthly_usd = sum(EXPENSES.values())
   daily_usd_needed = total_monthly_usd / days_in_month
@@ -295,7 +294,6 @@ def calculate_satoshi_goals(
   print("=" * 40)
   print(f"BTC Spot:   ${btc_price:,.2f} ({price_source})")
   print(f"Rate:       {sats_per_dollar:,} sats / $1.00")
-  print(f"Rate:       {sats_per_dollar2:,} sats / $2.13")
   print(
       f"Progress:   Day {current_day} of {days_in_month} ({days_remaining}"
       " left)"
