@@ -18,9 +18,11 @@ EXPENSES = {
     "Electric": 133.00,
     "Food": 121.08,
     "Personal / A": 80.00,
+    "Netflix": 17.99,
     "Adderall": 15.00,
     "Zyprexa": 10.85,
     "Crunchyroll": 9.99,
+    "HiDive": 6.99,
     "Insurance": 6.50,
     "Celexa": 2.47,
 }
