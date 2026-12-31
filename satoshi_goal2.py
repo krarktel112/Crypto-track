@@ -32,6 +32,9 @@ FLEET_DAILY_SATS = 440.17
 MARCH_RAMP_START = datetime(2027, 3, 1)
 MARCH_MONTHLY_SATS_BOOST = 419.00  # 25 CloudMineX (+9.97/d) + 25 Zoxni (+6.79/d)
 
+# Screen width tuned for Samsung Galaxy S25 (Termux portrait)
+SCREEN_WIDTH = 40
+
 # Match cb_monitor credentials & shared JSON files
 API_KEY_NAME = os.environ.get(
     "COINBASE_API_KEY_NAME", "your_api_key_name_here"
@@ -50,7 +53,7 @@ PENDING_APPS = {
 }
 
 SATS_PER_BTC = 100_000_000
-FALLBACK_BTC_PRICE = 46763.13
+FALLBACK_BTC_PRICE = 49049.64
 
 client = None
 if (
@@ -171,9 +174,9 @@ def get_live_btc_price() -> tuple[float, str]:
     try:
       product = client.get_product(product_id="BTC-USD")
       if hasattr(product, "price") and float(product.price) > 0:
-        return float(product.price), "Coinbase SDK"
+        return float(product.price), "CB SDK"
       if isinstance(product, dict) and float(product.get("price", 0)) > 0:
-        return float(product["price"]), "Coinbase SDK"
+        return float(product["price"]), "CB SDK"
     except Exception:
       pass
 
@@ -184,9 +187,9 @@ def get_live_btc_price() -> tuple[float, str]:
     )
     resp.raise_for_status()
     price = float(resp.json()["data"]["amount"])
-    return price, "Coinbase Live"
+    return price, "CB Live"
   except Exception:
-    return FALLBACK_BTC_PRICE, "Fallback Reference"
+    return FALLBACK_BTC_PRICE, "Fallback"
 
 
 def usd_to_sats(usd_amount: float, btc_price: float) -> int:
@@ -233,7 +236,6 @@ def days_to_reach_sats(
   if not include_march_ramp:
     return remaining / daily_rate_sats
 
-  # Simulate day-by-day up to 10 years so March 2027 monthly boosts are exact
   max_days = 3650
   acc = 0.0
   current_rate = daily_rate_sats
@@ -250,13 +252,28 @@ def days_to_reach_sats(
   return float(max_days)
 
 
-def format_eta_date(days_needed: float, now: datetime | None = None) -> str:
+def format_eta_short(days_needed: float, now: datetime | None = None) -> str:
   if math.isinf(days_needed):
-    return "Never (0 rate)"
+    return "Never"
   if days_needed <= 0:
-    return "Reached Now"
+    return "NOW"
   eta_dt = (now or datetime.now()) + timedelta(days=days_needed)
-  return eta_dt.strftime("%Y-%m-%d")
+  return eta_dt.strftime("%m/%d/%y")
+
+
+def print_row(
+    name: str,
+    usd_val: float,
+    d_needed: float,
+    days_in_month: int,
+    now: datetime,
+) -> None:
+  """Formats a single row within 40 chars with a '*' marker if <= 1 month."""
+  marker = "*" if (not math.isinf(d_needed) and d_needed <= days_in_month) else " "
+  short_name = name[:12]
+  eta_str = format_eta_short(d_needed, now=now)
+  days_str = "0.0d" if d_needed <= 0 else f"{d_needed:,.0f}d" if d_needed >= 100 else f"{d_needed:.1f}d"
+  print(f"{marker}{short_name:<12} ${usd_val:>6.2f} {eta_str:>8} {days_str:>7}")
 
 
 def print_expense_milestone_dates(
@@ -278,23 +295,18 @@ def print_expense_milestone_dates(
   daily_usd_needed = total_monthly_usd / days_in_month
   mtd_usd_target = daily_usd_needed * current_day
 
-  mode_label = (
-      "FLEET + MAR RAMP" if include_march_ramp else "CURRENT FLEET ONLY"
-  )
+  mode_label = "MAR RAMP" if include_march_ramp else "FLEET ONLY"
 
-  print("=" * 48)
-  print(f"  EXPENSE MILESTONE DATES ({now.strftime('%b %Y').upper()})")
-  print("=" * 48)
-  print(f"BTC Spot:   ${btc_price:,.2f} ({price_source})")
-  print(f"Fleet Rate: {daily_rate_sats:,.2f} sats/day ({mode_label})")
-  print(f"Start Sats: {current_sats:,} sats")
-  print(
-      f"Month Prog: Day {current_day} of {days_in_month} ({days_remaining}"
-      " left)"
-  )
-  print("-" * 48)
-  print(f"{'ITEM':<14} {'USD':>8}  {'ETA DATE':<12} {'DAYS':>6}")
-  print("-" * 48)
+  print("=" * SCREEN_WIDTH)
+  print(f" EXPENSE MILESTONES ({now.strftime('%b %Y').upper()})")
+  print("=" * SCREEN_WIDTH)
+  print(f"BTC:   ${btc_price:,.2f} ({price_source})")
+  print(f"Rate:  {daily_rate_sats:,.2f}/d ({mode_label})")
+  print(f"Stack: {current_sats:,} sats")
+  print(f"Month: Day {current_day}/{days_in_month} ({days_remaining}d left)")
+  print("-" * SCREEN_WIDTH)
+  print(f" {'ITEM':<12} {'USD':>7} {'ETA':>8} {'DAYS':>7}")
+  print("-" * SCREEN_WIDTH)
 
   for name, cost in sorted(EXPENSES.items(), key=lambda x: x[1], reverse=True):
     item_sats = usd_to_sats(cost, btc_price)
@@ -305,15 +317,13 @@ def print_expense_milestone_dates(
         now=now,
         include_march_ramp=include_march_ramp,
     )
-    eta_str = format_eta_date(d_needed, now=now)
-    days_str = "0.0d" if d_needed <= 0 else f"{d_needed:,.1f}d"
-    print(f"• {name:<12} ${cost:>7.2f}  {eta_str:<12} {days_str:>6}")
+    print_row(name, cost, d_needed, days_in_month, now)
 
-  print("-" * 48)
+  print("-" * SCREEN_WIDTH)
   summary_targets = [
-      (f"Day {current_day} Target", mtd_usd_target),
+      (f"Day {current_day} Tgt", mtd_usd_target),
       ("Daily Goal", daily_usd_needed),
-      ("Monthly Total", total_monthly_usd),
+      ("Month Total", total_monthly_usd),
   ]
   for label, usd_val in summary_targets:
     target_sats = usd_to_sats(usd_val, btc_price)
@@ -324,10 +334,11 @@ def print_expense_milestone_dates(
         now=now,
         include_march_ramp=include_march_ramp,
     )
-    eta_str = format_eta_date(d_needed, now=now)
-    days_str = "0.0d" if d_needed <= 0 else f"{d_needed:,.1f}d"
-    print(f"• {label:<12} ${usd_val:>7.2f}  {eta_str:<12} {days_str:>6}")
-  print("=" * 48)
+    print_row(label, usd_val, d_needed, days_in_month, now)
+
+  print("-" * SCREEN_WIDTH)
+  print(f"* = Achievable in <= {days_in_month}d (1 mo)")
+  print("=" * SCREEN_WIDTH)
 
 
 if __name__ == "__main__":
