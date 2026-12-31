@@ -351,4 +351,75 @@ def print_expense_milestone_dates(
 
   print("=" * SCREEN_WIDTH)
   print(f" EXPENSE MILESTONES ({now.strftime('%b %Y').upper()})")
-  print("=" *
+  print("=" * SCREEN_WIDTH)
+  print(f"BTC:   ${btc_price:,.2f} ({price_source})")
+  print(f"Rate:  {daily_rate_sats:,.2f}/d ({mode_label})")
+  print(f"Stack: {current_sats:,} sats")
+  print(f"Month: Day {current_day}/{days_in_month} ({days_remaining}d left)")
+  print("-" * SCREEN_WIDTH)
+  print(f" {'ITEM':<12} {'USD':>7} {'ETA':>8} {'DAYS':>7}")
+  print("-" * SCREEN_WIDTH)
+
+  for name, cost in sorted(EXPENSES.items(), key=lambda x: x[1], reverse=True):
+    item_sats = usd_to_sats(cost, btc_price)
+    d_needed = days_to_reach_sats(
+        item_sats,
+        current_sats=current_sats,
+        daily_rate_sats=daily_rate_sats,
+        now=now,
+        include_march_ramp=include_march_ramp,
+    )
+    print_row(
+        name,
+        cost,
+        d_needed,
+        now,
+        is_marked=(name in covered_items),
+    )
+
+  print("-" * SCREEN_WIDTH)
+  summary_targets = [
+      (f"Day {current_day} Tgt", mtd_usd_target),
+      ("Daily Goal", daily_usd_needed),
+      ("Month Total", total_monthly_usd),
+  ]
+  for label, usd_val in summary_targets:
+    target_sats = usd_to_sats(usd_val, btc_price)
+    d_needed = days_to_reach_sats(
+        target_sats,
+        current_sats=current_sats,
+        daily_rate_sats=daily_rate_sats,
+        now=now,
+        include_march_ramp=include_march_ramp,
+    )
+    print_row(label, usd_val, d_needed, now, is_marked=False)
+
+  print("-" * SCREEN_WIDTH)
+  print(
+      f"* = Combined in {days_in_month}d: "
+      f"{len(covered_items)} items (${covered_usd:.2f})"
+  )
+  print("=" * SCREEN_WIDTH)
+
+
+if __name__ == "__main__":
+  while True:
+    try:
+      btc_price, price_source = get_live_btc_price()
+      cb_sats, _ = get_coinbase_btc_sats()
+      sw_sats, apps_bal = load_wallet_balances()
+      total_sats = get_current_stack_sats(cb_sats, sw_sats, apps_bal)
+
+      print_expense_milestone_dates(
+          btc_price=btc_price,
+          price_source=price_source,
+          current_sats=total_sats,
+          daily_rate_sats=FLEET_DAILY_SATS,
+          include_march_ramp=False,
+      )
+      time.sleep(30)
+      os.system("clear")
+    except Exception as exc:
+      print(f"restarting ({type(exc).__name__})")
+      time.sleep(30)
+      os.system("clear")
