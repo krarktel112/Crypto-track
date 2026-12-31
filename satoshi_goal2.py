@@ -220,11 +220,7 @@ def days_to_reach_sats(
     now: datetime | None = None,
     include_march_ramp: bool = False,
 ) -> float:
-  """Calculates days from `now` to accumulate `target_sats` from `current_sats`.
-
-  When `include_march_ramp` is True, adds `MARCH_MONTHLY_SATS_BOOST` every 30
-  days starting on or after `MARCH_RAMP_START`.
-  """
+  """Calculates days from `now` to accumulate `target_sats` from `current_sats`."""
   if target_sats <= current_sats:
     return 0.0
   if daily_rate_sats <= 0:
@@ -252,6 +248,48 @@ def days_to_reach_sats(
   return float(max_days)
 
 
+def get_monthly_earned_sats(
+    days_in_month: int,
+    daily_rate_sats: float,
+    now: datetime,
+    include_march_ramp: bool = False,
+) -> float:
+  """Computes total sats earned over `days_in_month` days starting from `now`."""
+  if not include_march_ramp:
+    return daily_rate_sats * days_in_month
+
+  total = 0.0
+  current_rate = daily_rate_sats
+  for day_idx in range(1, days_in_month + 1):
+    sim_dt = now + timedelta(days=day_idx)
+    if sim_dt >= MARCH_RAMP_START:
+      days_since_march = (sim_dt - MARCH_RAMP_START).days
+      if days_since_march > 0 and days_since_march % 30 == 0:
+        current_rate += MARCH_MONTHLY_SATS_BOOST
+    total += current_rate
+  return total
+
+
+def get_combined_covered_items(
+    expenses: dict[str, float],
+    btc_price: float,
+    available_sats: float,
+) -> tuple[set[str], float]:
+  """Selects the largest set of expenses (cheapest first) covered combined."""
+  covered: set[str] = set()
+  used_sats = 0.0
+  covered_usd = 0.0
+
+  for name, cost in sorted(expenses.items(), key=lambda x: x[1]):
+    item_sats = usd_to_sats(cost, btc_price)
+    if used_sats + item_sats <= available_sats:
+      covered.add(name)
+      used_sats += item_sats
+      covered_usd += cost
+
+  return covered, covered_usd
+
+
 def format_eta_short(days_needed: float, now: datetime | None = None) -> str:
   if math.isinf(days_needed):
     return "Never"
@@ -265,14 +303,20 @@ def print_row(
     name: str,
     usd_val: float,
     d_needed: float,
-    days_in_month: int,
     now: datetime,
+    is_marked: bool = False,
 ) -> None:
-  """Formats a single row within 40 chars with a '*' marker if <= 1 month."""
-  marker = "*" if (not math.isinf(d_needed) and d_needed <= days_in_month) else " "
+  """Formats a single row within 40 chars with '*' if in the combined set."""
+  marker = "*" if is_marked else " "
   short_name = name[:12]
   eta_str = format_eta_short(d_needed, now=now)
-  days_str = "0.0d" if d_needed <= 0 else f"{d_needed:,.0f}d" if d_needed >= 100 else f"{d_needed:.1f}d"
+  days_str = (
+      "0.0d"
+      if d_needed <= 0
+      else f"{d_needed:,.0f}d"
+      if d_needed >= 100
+      else f"{d_needed:.1f}d"
+  )
   print(f"{marker}{short_name:<12} ${usd_val:>6.2f} {eta_str:>8} {days_str:>7}")
 
 
@@ -295,70 +339,16 @@ def print_expense_milestone_dates(
   daily_usd_needed = total_monthly_usd / days_in_month
   mtd_usd_target = daily_usd_needed * current_day
 
+  monthly_earned_sats = get_monthly_earned_sats(
+      days_in_month, daily_rate_sats, now, include_march_ramp
+  )
+  monthly_capacity_sats = current_sats + monthly_earned_sats
+  covered_items, covered_usd = get_combined_covered_items(
+      EXPENSES, btc_price, monthly_capacity_sats
+  )
+
   mode_label = "MAR RAMP" if include_march_ramp else "FLEET ONLY"
 
   print("=" * SCREEN_WIDTH)
   print(f" EXPENSE MILESTONES ({now.strftime('%b %Y').upper()})")
-  print("=" * SCREEN_WIDTH)
-  print(f"BTC:   ${btc_price:,.2f} ({price_source})")
-  print(f"Rate:  {daily_rate_sats:,.2f}/d ({mode_label})")
-  print(f"Stack: {current_sats:,} sats")
-  print(f"Month: Day {current_day}/{days_in_month} ({days_remaining}d left)")
-  print("-" * SCREEN_WIDTH)
-  print(f" {'ITEM':<12} {'USD':>7} {'ETA':>8} {'DAYS':>7}")
-  print("-" * SCREEN_WIDTH)
-
-  for name, cost in sorted(EXPENSES.items(), key=lambda x: x[1], reverse=True):
-    item_sats = usd_to_sats(cost, btc_price)
-    d_needed = days_to_reach_sats(
-        item_sats,
-        current_sats=current_sats,
-        daily_rate_sats=daily_rate_sats,
-        now=now,
-        include_march_ramp=include_march_ramp,
-    )
-    print_row(name, cost, d_needed, days_in_month, now)
-
-  print("-" * SCREEN_WIDTH)
-  summary_targets = [
-      (f"Day {current_day} Tgt", mtd_usd_target),
-      ("Daily Goal", daily_usd_needed),
-      ("Month Total", total_monthly_usd),
-  ]
-  for label, usd_val in summary_targets:
-    target_sats = usd_to_sats(usd_val, btc_price)
-    d_needed = days_to_reach_sats(
-        target_sats,
-        current_sats=current_sats,
-        daily_rate_sats=daily_rate_sats,
-        now=now,
-        include_march_ramp=include_march_ramp,
-    )
-    print_row(label, usd_val, d_needed, days_in_month, now)
-
-  print("-" * SCREEN_WIDTH)
-  print(f"* = Achievable in <= {days_in_month}d (1 mo)")
-  print("=" * SCREEN_WIDTH)
-
-
-if __name__ == "__main__":
-  while True:
-    try:
-      btc_price, price_source = get_live_btc_price()
-      cb_sats, _ = get_coinbase_btc_sats()
-      sw_sats, apps_bal = load_wallet_balances()
-      total_sats = get_current_stack_sats(cb_sats, sw_sats, apps_bal)
-
-      print_expense_milestone_dates(
-          btc_price=btc_price,
-          price_source=price_source,
-          current_sats=total_sats,
-          daily_rate_sats=FLEET_DAILY_SATS,
-          include_march_ramp=False,
-      )
-      time.sleep(30)
-      os.system("clear")
-    except Exception as exc:
-      print(f"restarting ({type(exc).__name__})")
-      time.sleep(30)
-      os.system("clear")
+  print("=" *
