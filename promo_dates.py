@@ -12,15 +12,118 @@ try:
 except ImportError:
   RESTClient = None
 
+# GitHub Background Sync Config
+GITHUB_STATE_URL = os.environ.get(
+    "FLEET_STATE_GITHUB_URL",
+    "https://raw.githubusercontent.com/<YOUR_USER>/<YOUR_REPO>/main/fleet_state.json",
+)
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+GITHUB_REFRESH_SECONDS = 300
+
 # Next Package Tracker Config ($1.99 promo + 7% tax = $2.13)
 NEXT_PACKAGE_USD = 2.13
 SPREAD_BUFFER = 0.08
-FLEET_DAILY_SATS = 440.17
-PROMO_DAILY_SATS = 9.974535307
-APP_CAP_SATS = 2500
+APP_CAP_SATS = 2500.0
 DEFAULT_WIDTH = 40
+DEFAULT_HEIGHT = 48
 
-# Match cb_monitor credentials & shared JSON files
+# Sheet20 Fleet Overview Defaults (with Lunahash at $2.13 / 0.374 TH/s)
+DEFAULT_FLEET_STATE = {
+    "cap_sats_per_day": APP_CAP_SATS,
+    "apps": {
+        "cloudminex": {
+            "label": "CloudMineX-Mining",
+            "base_th": 8.228,
+            "base_sats_day": 219.44,
+            "sats_per_th_day": 26.67,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.374,
+            "sats_per_purchase": 9.974535307,
+            "cooldown_hours": 24,
+            "priority_tier": 1,
+        },
+        "lunahash": {
+            "label": "Lunahash",
+            "base_th": 0.187,
+            "base_sats_day": 8.13,
+            "sats_per_th_day": 43.48,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.374,
+            "sats_per_purchase": 16.26152,
+            "cooldown_hours": 24,
+            "priority_tier": 1,
+        },
+        "zoxni": {
+            "label": "zoxni",
+            "base_th": 3.57,
+            "base_sats_day": 71.28,
+            "sats_per_th_day": 19.97,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.34,
+            "sats_per_purchase": 6.7881,
+            "cooldown_hours": 24,
+            "priority_tier": 1,
+        },
+        "vtrx": {
+            "label": "vtrx",
+            "base_th": 2.89,
+            "base_sats_day": 53.97,
+            "sats_per_th_day": 18.67,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.34,
+            "sats_per_purchase": 6.3492,
+            "cooldown_hours": 24,
+            "priority_tier": 1,
+        },
+        "btc_cloud_mining": {
+            "label": "btc cloud mining",
+            "base_th": 0.7429,
+            "base_sats_day": 37.14,
+            "sats_per_th_day": 50.0,
+            "min_usd": 9.99,
+            "th_per_purchase": 0.2,
+            "sats_per_purchase": 200.0,
+            "cooldown_hours": 0,
+            "priority_tier": 2,
+        },
+        "blockmining": {
+            "label": "blockmining",
+            "base_th": 1.4,
+            "base_sats_day": 28.67,
+            "sats_per_th_day": 20.48,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.0,
+            "sats_per_purchase": 0.0,
+            "cooldown_hours": 24,
+            "priority_tier": 3,
+        },
+        "bitcoin_ocean": {
+            "label": "Bitcoin Ocean",
+            "base_th": 3.75,
+            "base_sats_day": 14.74,
+            "sats_per_th_day": 3.93,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.0,
+            "sats_per_purchase": 0.0,
+            "cooldown_hours": 24,
+            "priority_tier": 3,
+        },
+        "bitcoin_turbo": {
+            "label": "Bitcoin Turbo Mining",
+            "base_th": 3.33,
+            "base_sats_day": 6.81,
+            "sats_per_th_day": 2.04,
+            "min_usd": 2.13,
+            "th_per_purchase": 0.0,
+            "sats_per_purchase": 0.0,
+            "cooldown_hours": 24,
+            "priority_tier": 3,
+        },
+    },
+    "purchases": [],
+}
+
+# Coinbase credentials & shared local JSON files
 API_KEY_NAME = os.environ.get(
     "COINBASE_API_KEY_NAME", "your_api_key_name_here"
 )
@@ -30,17 +133,16 @@ API_SECRET_KEY = os.environ.get(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE_DIR, "portfolio_state.json")
 WALLET_FILE = os.path.join(BASE_DIR, "wallet_balances.json")
-PROMO_LOG_FILE = os.path.join(BASE_DIR, "promo_purchases.json")
+FLEET_CACHE_FILE = os.path.join(BASE_DIR, "fleet_state.json")
 CB_REFRESH_SECONDS = 60
 
-# Default fallback values if wallet_balances.json is missing
 SPEED_WALLET_SATS = 0
 PENDING_APPS = {
     "btc_cloud_mining": {"balance": 0, "fee": 5},
 }
 
 SATS_PER_BTC = 100_000_000
-FALLBACK_BTC_PRICE = 60240.68
+FALLBACK_BTC_PRICE = 48004.02
 
 client = None
 if (
@@ -57,95 +159,100 @@ _last_cb_fetch_ts = 0.0
 _cached_cb_sats = 0
 _cached_cb_status = "Init"
 
+_last_gh_fetch_ts = 0.0
+_cached_fleet_state = DEFAULT_FLEET_STATE
+
 
 def get_term_size() -> tuple[int, int]:
-  size = shutil.get_terminal_size(fallback=(DEFAULT_WIDTH, 44))
-  width = max(34, min(size.columns, 46))
-  lines = max(24, size.lines)
+  size = shutil.get_terminal_size(fallback=(DEFAULT_WIDTH, DEFAULT_HEIGHT))
+  width = max(34, min(size.columns, 44))
+  lines = max(46, size.lines)
   return width, lines
 
 
-def load_promo_log() -> list[dict]:
-  """Loads promo purchases sorted chronologically by acquisition date."""
-  for path in (PROMO_LOG_FILE, "promo_purchases.json"):
+def load_fleet_state(force: bool = False) -> dict:
+  """Silently syncs fleet_state.json from GitHub, falling back to local cache."""
+  global _last_gh_fetch_ts, _cached_fleet_state
+  now_ts = time.time()
+
+  if (
+      not force
+      and _last_gh_fetch_ts > 0
+      and (now_ts - _last_gh_fetch_ts) < GITHUB_REFRESH_SECONDS
+  ):
+    return _cached_fleet_state
+
+  if "<YOUR_USER>" not in GITHUB_STATE_URL:
+    try:
+      headers = {"Cache-Control": "no-cache"}
+      if GITHUB_TOKEN:
+        headers["Authorization"] = f"token {GITHUB_TOKEN}"
+      resp = requests.get(GITHUB_STATE_URL, headers=headers, timeout=10)
+      resp.raise_for_status()
+      data = resp.json()
+      if isinstance(data, dict) and "apps" in data:
+        with open(FLEET_CACHE_FILE, "w", encoding="utf-8") as f:
+          json.dump(data, f, indent=2)
+        _cached_fleet_state = data
+        _last_gh_fetch_ts = now_ts
+        return data
+    except Exception:
+      pass
+
+  for path in (FLEET_CACHE_FILE, "fleet_state.json"):
     if os.path.exists(path):
       try:
         with open(path, "r", encoding="utf-8") as f:
           data = json.load(f)
-        purchases = data.get("purchases", []) if isinstance(data, dict) else data
-        if isinstance(purchases, list):
-          return sorted(
-              purchases,
-              key=lambda x: (str(x.get("date", "")), int(x.get("seq", 0))),
-          )
+        if isinstance(data, dict) and "apps" in data:
+          _cached_fleet_state = data
+          _last_gh_fetch_ts = now_ts
+          return data
       except Exception:
         pass
-  return []
+
+  _last_gh_fetch_ts = now_ts
+  return _cached_fleet_state
 
 
-def save_promo_log(purchases: list[dict]) -> None:
-  """Saves promo purchases in sequence to promo_purchases.json."""
-  ordered = sorted(
-      purchases,
-      key=lambda x: (str(x.get("date", "")), int(x.get("seq", 0))),
-  )
-  for idx, entry in enumerate(ordered, start=1):
-    entry["seq"] = idx
-  with open(PROMO_LOG_FILE, "w", encoding="utf-8") as f:
-    json.dump({"purchases": ordered}, f, indent=2)
+def compute_current_fleet_rates(
+    fleet_state: dict,
+) -> tuple[dict[str, float], float, int]:
+  """Computes capped per-app rates, total fleet rate, and total logged purchases."""
+  cap = float(fleet_state.get("cap_sats_per_day", APP_CAP_SATS))
+  apps = fleet_state.get("apps", {})
+  purchases = fleet_state.get("purchases", [])
 
+  rates: dict[str, float] = {}
+  for key, cfg in apps.items():
+    rates[key] = min(cap, float(cfg.get("base_sats_day", 0.0)))
 
-def add_promo_purchase(
-    date_str: str,
-    count: int = 1,
-    note: str = "",
-    duration_days: int | None = None,
-) -> list[dict]:
-  """Appends one or more promo purchases for a given YYYY-MM-DD date."""
-  datetime.strptime(date_str, "%Y-%m-%d")
-  purchases = load_promo_log()
-  next_seq = (max((int(p.get("seq", 0)) for p in purchases), default=0)) + 1
-  for i in range(max(1, count)):
-    purchases.append({
-        "seq": next_seq + i,
-        "date": date_str,
-        "sats_per_day": PROMO_DAILY_SATS,
-        "duration_days": duration_days,
-        "note": note,
-    })
-  save_promo_log(purchases)
-  return load_promo_log()
-
-
-def get_active_promo_stats(
-    purchases: list[dict], as_of: datetime | None = None
-) -> tuple[int, float]:
-  """Returns (active_promo_count, total_bonus_sats_per_day) as of `as_of`."""
-  ref = (as_of or datetime.now()).date()
-  active_count = 0
-  bonus_rate = 0.0
-
+  total_logged = 0
+  today = datetime.now().date()
   for p in purchases:
-    try:
-      acq_date = datetime.strptime(str(p.get("date", "")), "%Y-%m-%d").date()
-    except ValueError:
+    key = str(p.get("app", "")).strip().lower()
+    if key not in apps:
       continue
-    if acq_date > ref:
+    dt_str = str(p.get("date", ""))
+    if dt_str:
+      try:
+        if datetime.strptime(dt_str, "%Y-%m-%d").date() > today:
+          continue
+      except ValueError:
+        pass
+    cnt = int(p.get("count", 1))
+    if cnt <= 0:
       continue
-    duration = p.get("duration_days")
-    if duration is not None:
-      expires_on = acq_date + timedelta(days=int(duration))
-      if ref >= expires_on:
-        continue
-    rate = float(p.get("sats_per_day", PROMO_DAILY_SATS))
-    active_count += 1
-    bonus_rate += rate
+    per_purchase = float(
+        p.get("sats_per_purchase", apps[key].get("sats_per_purchase", 0.0))
+    )
+    rates[key] = min(cap, rates[key] + (cnt * per_purchase))
+    total_logged += cnt
 
-  return active_count, bonus_rate
+  return rates, sum(rates.values()), total_logged
 
 
 def load_wallet_balances() -> tuple[int, dict[str, dict[str, int]]]:
-  """Reads Speed Wallet and pending app balances from wallet_balances.json."""
   for path in (WALLET_FILE, "wallet_balances.json"):
     if os.path.exists(path):
       try:
@@ -160,7 +267,6 @@ def load_wallet_balances() -> tuple[int, dict[str, dict[str, int]]]:
 
 
 def load_btc_from_portfolio_state() -> int:
-  """Reads BTC balance from cb_monitor's portfolio_state.json as fallback."""
   for path in (STATE_FILE, "portfolio_state.json"):
     if os.path.exists(path):
       try:
@@ -171,24 +277,24 @@ def load_btc_from_portfolio_state() -> int:
             and isinstance(data["assets"], dict)
             and "BTC" in data["assets"]
         ):
-          btc_val = float(data["assets"]["BTC"].get("balance", 0.0))
-          return round(btc_val * SATS_PER_BTC)
+          return round(
+              float(data["assets"]["BTC"].get("balance", 0.0)) * SATS_PER_BTC
+          )
         if (
             "BTC" in data
             and isinstance(data["BTC"], dict)
             and "balance" in data["BTC"]
         ):
-          btc_val = float(data["BTC"].get("balance", 0.0))
-          return round(btc_val * SATS_PER_BTC)
+          return round(
+              float(data["BTC"].get("balance", 0.0)) * SATS_PER_BTC
+          )
       except Exception:
         pass
   return 0
 
 
 def get_coinbase_btc_sats(force: bool = False) -> tuple[int, str]:
-  """Fetches available + held BTC in sats using cb_monitor's exact SDK pattern."""
   global _last_cb_fetch_ts, _cached_cb_sats, _cached_cb_status
-
   now_ts = time.time()
   if (
       not force
@@ -198,7 +304,6 @@ def get_coinbase_btc_sats(force: bool = False) -> tuple[int, str]:
     return _cached_cb_sats, _cached_cb_status
 
   fallback_sats = load_btc_from_portfolio_state()
-
   if client is None:
     _last_cb_fetch_ts = now_ts
     _cached_cb_sats = fallback_sats
@@ -212,24 +317,21 @@ def get_coinbase_btc_sats(force: bool = False) -> tuple[int, str]:
         if hasattr(response, "to_dict")
         else (response if isinstance(response, dict) else {})
     )
-    accounts = data.get("accounts", [])
-
     liquid_btc = 0.0
-    for acc in accounts:
+    for acc in data.get("accounts", []):
       if str(acc.get("currency", "")).upper().strip() == "BTC":
         try:
-          available = float(acc.get("available_balance", {}).get("value", "0"))
-          held = float(acc.get("hold", {}).get("value", "0"))
-          liquid_btc += available + held
+          liquid_btc += float(
+              acc.get("available_balance", {}).get("value", "0")
+          )
+          liquid_btc += float(acc.get("hold", {}).get("value", "0"))
         except Exception:
           pass
-
     cb_sats = round(liquid_btc * SATS_PER_BTC)
     _last_cb_fetch_ts = now_ts
     _cached_cb_sats = cb_sats
     _cached_cb_status = "CB Live"
     return cb_sats, "CB Live"
-
   except Exception as exc:
     _last_cb_fetch_ts = now_ts
     _cached_cb_sats = fallback_sats
@@ -242,60 +344,81 @@ def get_coinbase_btc_sats(force: bool = False) -> tuple[int, str]:
 
 
 def get_live_btc_price() -> tuple[float, str]:
-  """Fetches live BTC-USD spot price via Coinbase SDK with public API fallback."""
   if client is not None:
     try:
       product = client.get_product(product_id="BTC-USD")
       if hasattr(product, "price") and float(product.price) > 0:
-        return float(product.price), "Coinbase SDK"
+        return float(product.price), "CB SDK"
       if isinstance(product, dict) and float(product.get("price", 0)) > 0:
-        return float(product["price"]), "Coinbase SDK"
+        return float(product["price"]), "CB SDK"
     except Exception:
       pass
-
   try:
     resp = requests.get(
-        "https://api.coinbase.com/v2/prices/BTC-USD/spot",
-        timeout=10,
+        "https://api.coinbase.com/v2/prices/BTC-USD/spot", timeout=10
     )
     resp.raise_for_status()
-    price = float(resp.json()["data"]["amount"])
-    return price, "Coinbase Live"
+    return float(resp.json()["data"]["amount"]), "CB Live"
   except Exception:
-    return FALLBACK_BTC_PRICE, "Fallback Reference"
+    return FALLBACK_BTC_PRICE, "Fallback"
 
 
-def project_future_promo_dates(
+def project_future_dates_with_cap(
     now: datetime,
     btc_price: float,
     total_net_sats: int,
-    base_daily_rate: float,
+    fleet_state: dict,
+    current_rates: dict[str, float],
     logged_count: int,
-    package_usd: float,
-    spread_buffer: float,
     count: int,
 ) -> list[tuple[int, datetime, float, float]]:
-  """Projects dates for the next `count` promos after current stack/rate."""
+  """Cheapest-tier first, then highest sats/day per $, auto-rolling on 2,500 cap."""
+  cap = float(fleet_state.get("cap_sats_per_day", APP_CAP_SATS))
+  apps = fleet_state.get("apps", {})
   sats_per_usd = SATS_PER_BTC / btc_price if btc_price > 0 else 0
-  cost_per_promo = math.ceil(package_usd * sats_per_usd * (1 + spread_buffer))
-  if cost_per_promo <= 0:
+  if sats_per_usd <= 0:
     return []
 
-  # First promo uses current stack; subsequent promos assume net stack resets
-  # after spending `cost_per_promo` on each purchase.
-  simulated_stack = float(total_net_sats)
+  buyable = []
+  for key, cfg in apps.items():
+    gain = float(cfg.get("sats_per_purchase", 0.0))
+    cost_usd = float(cfg.get("min_usd", NEXT_PACKAGE_USD))
+    tier = int(cfg.get("priority_tier", 1 if cost_usd <= 2.50 else 2))
+    if gain > 0 and cost_usd > 0:
+      eff = gain / cost_usd
+      buyable.append((tier, -eff, cost_usd, key, cfg))
+  buyable.sort(key=lambda x: (x[0], x[1], x[2]))
+
+  sim_rates = dict(current_rates)
+  sim_stack = float(total_net_sats)
   sim_date = now
-  current_rate = base_daily_rate
   projections: list[tuple[int, datetime, float, float]] = []
 
   for step in range(1, count + 1):
-    need = max(0.0, cost_per_promo - simulated_stack)
-    days_needed = (need / current_rate) if current_rate > 0 else 9999.0
+    chosen_key = None
+    chosen_cfg = None
+    for _, _, _, key, cfg in buyable:
+      if sim_rates.get(key, 0.0) < cap:
+        chosen_key = key
+        chosen_cfg = cfg
+        break
+    if chosen_key is None or chosen_cfg is None:
+      break
+
+    cost_usd = float(chosen_cfg.get("min_usd", NEXT_PACKAGE_USD))
+    cost_sats = math.ceil(cost_usd * sats_per_usd * (1 + SPREAD_BUFFER))
+    total_rate = sum(sim_rates.values())
+    need = max(0.0, cost_sats - sim_stack)
+    days_needed = (need / total_rate) if total_rate > 0 else 9999.0
     eta = sim_date + timedelta(days=days_needed)
-    current_rate += PROMO_DAILY_SATS
-    projections.append((logged_count + step, eta, days_needed, current_rate))
+
+    gain = float(chosen_cfg.get("sats_per_purchase", 0.0))
+    sim_rates[chosen_key] = min(cap, sim_rates[chosen_key] + gain)
+    new_total_rate = sum(sim_rates.values())
+
+    projections.append((logged_count + step, eta, days_needed, new_total_rate))
     sim_date = eta
-    simulated_stack = 0.0
+    sim_stack = 0.0
 
   return projections
 
@@ -306,8 +429,8 @@ def render_dashboard(
     cb_status: str,
     speed_wallet_sats: int,
     pending_apps: dict[str, dict[str, int]],
-    purchases: list[dict],
-    future_count: int = 12,
+    fleet_state: dict,
+    future_count: int = 60,
 ) -> None:
   width, term_lines = get_term_size()
   now = datetime.now()
@@ -319,85 +442,65 @@ def render_dashboard(
     fee = int(info.get("fee", 0))
     net_pending += max(0, bal - fee)
     if bal >= APP_CAP_SATS * 0.85:
-      alerts.append(f"{app_name}: {bal}/{APP_CAP_SATS} near cap!")
+      alerts.append(f"{app_name}: {bal}/{int(APP_CAP_SATS)} near cap!")
     elif fee > 0 and bal > 0 and (fee / bal) > 0.01:
       alerts.append(f"{app_name}: {bal} ({fee}s fee = {fee/bal*100:.1f}%)")
 
   total_net_sats = coinbase_sats + speed_wallet_sats + net_pending
-  active_promos, bonus_rate = get_active_promo_stats(purchases, as_of=now)
-  daily_rate_sats = FLEET_DAILY_SATS + bonus_rate
+  current_rates, daily_rate_sats, logged_count = compute_current_fleet_rates(
+      fleet_state
+  )
 
   sats_per_usd = SATS_PER_BTC / btc_price if btc_price > 0 else 0
   target_spot = math.ceil(NEXT_PACKAGE_USD * sats_per_usd)
   target_buf = math.ceil(target_spot * (1 + SPREAD_BUFFER))
 
   need_spot = max(0, target_spot - total_net_sats)
-  need_buf = max(0, target_buf - total_net_sats)
-
   days_spot = need_spot / daily_rate_sats if daily_rate_sats > 0 else 0.0
-  days_buf = need_buf / daily_rate_sats if daily_rate_sats > 0 else 0.0
-
-  eta_spot = now + timedelta(days=days_spot)
-  eta_buf = now + timedelta(days=days_buf)
+  eta_buf = now + timedelta(
+      days=(max(0, target_buf - total_net_sats) / daily_rate_sats)
+      if daily_rate_sats > 0
+      else 0.0
+  )
 
   pct = min(100.0, (total_net_sats / target_spot) * 100) if target_spot else 0.0
-  bar_len = max(12, width - 20)
+  bar_len = max(10, width - 25)
   filled = int(round(bar_len * (pct / 100)))
   bar = "#" * filled + "-" * (bar_len - filled)
 
   lines: list[str] = []
-  lines.append("=" * width)
-  lines.append(f"  NEXT PACKAGE (${NEXT_PACKAGE_USD:.2f} W/ TAX)")
-  lines.append("=" * width)
-  lines.append(f"BTC Spot:   ${btc_price:,.2f}")
   lines.append(
-      f"Fleet Rate: {daily_rate_sats:.2f}/d"
-      f" (base {FLEET_DAILY_SATS:.2f} +{bonus_rate:.2f})"
+      f"NEXT ${NEXT_PACKAGE_USD:.2f} | BTC ${btc_price:,.0f} ({cb_status[:7]})"
   )
-  lines.append(f"Promos:     {active_promos} active / {len(purchases)} logged")
-  lines.append(f"Coinbase:   {coinbase_sats:,} sats ({cb_status[:12]})")
+  lines.append(f"Rate {daily_rate_sats:.1f}/d | Stack {total_net_sats:,}")
+  lines.append(f"[{bar}] {pct:4.1f}% | Spot {need_spot:,} ({days_spot:.1f}d)")
   lines.append(
-      f"Net Stack:  {total_net_sats:,} sats"
-      f" (SW:{speed_wallet_sats:,} P:{net_pending:,})"
+      f"Buf+{int(SPREAD_BUFFER*100)}% {target_buf:,}"
+      f" | ETA {eta_buf.strftime('%m/%d %I:%M%p')}"
   )
-  lines.append(f"Progress:   [{bar}] {pct:5.1f}%")
-  lines.append("-" * width)
-  lines.append(f"Spot Goal:  {target_spot:,} sats")
-  lines.append(f"Remaining:  {need_spot:,} sats (~{days_spot:.1f}d)")
-  lines.append(f"ETA Spot:   {eta_spot.strftime('%b %d %I:%M%p')}")
-  lines.append("-" * width)
-  lines.append(f"Buf (+{int(SPREAD_BUFFER*100)}%): {target_buf:,} sats")
-  lines.append(f"Remaining:  {need_buf:,} sats (~{days_buf:.1f}d)")
-  lines.append(f"ETA Buf:    {eta_buf.strftime('%b %d %I:%M%p')}")
 
   if alerts:
-    lines.append("-" * width)
-    lines.append("ALERTS:")
-    for alert in alerts:
-      lines.append(f"! {alert[:width - 3]}")
+    lines.append(f"! {alerts[0][:width - 2]}")
 
   lines.append("-" * width)
-  lines.append("NEXT PROMO DATES (PROJECTED)")
-  lines.append("-" * width)
+  lines.append("SEQ  DATE      DAYS   NEW RATE")
 
-  projections = project_future_promo_dates(
+  projections = project_future_dates_with_cap(
       now=now,
       btc_price=btc_price,
       total_net_sats=total_net_sats,
-      base_daily_rate=daily_rate_sats,
-      logged_count=len(purchases),
-      package_usd=NEXT_PACKAGE_USD,
-      spread_buffer=SPREAD_BUFFER,
-      count=future_count,
+      fleet_state=fleet_state,
+      current_rates=current_rates,
+      logged_count=logged_count,
+      count=max(future_count, term_lines),
   )
 
-  # Reserve 2 lines for bottom border/footer so the full list fills the viewport
-  reserved_bottom = 2
-  avail_rows = max(4, term_lines - len(lines) - reserved_bottom)
+  reserved_bottom = 1
+  avail_rows = max(12, term_lines - len(lines) - reserved_bottom)
   for seq_num, eta_dt, d_needed, new_rate in projections[:avail_rows]:
     lines.append(
-        f"#{seq_num:<2} {eta_dt.strftime('%m/%d/%y')}"
-        f" ({d_needed:>4.0f}d) -> {new_rate:>6.1f}/d"
+        f"#{seq_num:<3} {eta_dt.strftime('%m/%d/%y')}"
+        f"  {d_needed:>4.0f}d  {new_rate:>7.2f}/d"
     )
 
   lines.append("=" * width)
@@ -405,47 +508,20 @@ def render_dashboard(
 
 
 def parse_args() -> argparse.Namespace:
-  parser = argparse.ArgumentParser(
-      description="Promo tracker + projected sequential promo dates."
-  )
-  parser.add_argument("--add", metavar="YYYY-MM-DD", help="Log promo date.")
-  parser.add_argument("-n", "--count", type=int, default=1, help="Promo count.")
-  parser.add_argument("--duration", type=int, default=None, help="Days.")
-  parser.add_argument("--note", default="", help="Optional note.")
-  parser.add_argument("--remove", type=int, metavar="SEQ", help="Remove seq.")
-  parser.add_argument(
-      "--future",
-      type=int,
-      default=24,
-      help="Max projected future promos to compute (default: 24).",
-  )
-  parser.add_argument("--once", action="store_true", help="Run once.")
+  parser = argparse.ArgumentParser(description="GitHub-synced fleet tracker.")
+  parser.add_argument("--future", type=int, default=60)
+  parser.add_argument("--once", action="store_true")
   return parser.parse_args()
 
 
 if __name__ == "__main__":
   args = parse_args()
-
-  if args.add:
-    add_promo_purchase(
-        args.add,
-        count=args.count,
-        note=args.note,
-        duration_days=args.duration,
-    )
-
-  if args.remove is not None:
-    remaining = [
-        p for p in load_promo_log() if int(p.get("seq", -1)) != args.remove
-    ]
-    save_promo_log(remaining)
-
   while True:
     try:
       btc_price, _ = get_live_btc_price()
       cb_sats, cb_status = get_coinbase_btc_sats()
       sw_sats, apps_bal = load_wallet_balances()
-      purchases = load_promo_log()
+      fleet_state = load_fleet_state()
 
       render_dashboard(
           btc_price=btc_price,
@@ -453,7 +529,7 @@ if __name__ == "__main__":
           cb_status=cb_status,
           speed_wallet_sats=sw_sats,
           pending_apps=apps_bal,
-          purchases=purchases,
+          fleet_state=fleet_state,
           future_count=args.future,
       )
       if args.once:
