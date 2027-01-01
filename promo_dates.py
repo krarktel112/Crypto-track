@@ -19,7 +19,6 @@ FLEET_DAILY_SATS = 440.17
 PROMO_DAILY_SATS = 9.974535307
 APP_CAP_SATS = 2500
 DEFAULT_WIDTH = 40
-DEFAULT_HEIGHT = 48
 
 # Match cb_monitor credentials & shared JSON files
 API_KEY_NAME = os.environ.get(
@@ -60,9 +59,9 @@ _cached_cb_status = "Init"
 
 
 def get_term_size() -> tuple[int, int]:
-  size = shutil.get_terminal_size(fallback=(DEFAULT_WIDTH, DEFAULT_HEIGHT))
-  width = max(34, min(size.columns, 44))
-  lines = max(46, size.lines)
+  size = shutil.get_terminal_size(fallback=(DEFAULT_WIDTH, 44))
+  width = max(34, min(size.columns, 46))
+  lines = max(24, size.lines)
   return width, lines
 
 
@@ -282,6 +281,8 @@ def project_future_promo_dates(
   if cost_per_promo <= 0:
     return []
 
+  # First promo uses current stack; subsequent promos assume net stack resets
+  # after spending `cost_per_promo` on each purchase.
   simulated_stack = float(total_net_sats)
   sim_date = now
   current_rate = base_daily_rate
@@ -306,7 +307,7 @@ def render_dashboard(
     speed_wallet_sats: int,
     pending_apps: dict[str, dict[str, int]],
     purchases: list[dict],
-    future_count: int = 60,
+    future_count: int = 12,
 ) -> None:
   width, term_lines = get_term_size()
   now = datetime.now()
@@ -331,37 +332,53 @@ def render_dashboard(
   target_buf = math.ceil(target_spot * (1 + SPREAD_BUFFER))
 
   need_spot = max(0, target_spot - total_net_sats)
+  need_buf = max(0, target_buf - total_net_sats)
+
   days_spot = need_spot / daily_rate_sats if daily_rate_sats > 0 else 0.0
-  eta_buf = now + timedelta(
-      days=(max(0, target_buf - total_net_sats) / daily_rate_sats)
-      if daily_rate_sats > 0
-      else 0.0
-  )
+  days_buf = need_buf / daily_rate_sats if daily_rate_sats > 0 else 0.0
+
+  eta_spot = now + timedelta(days=days_spot)
+  eta_buf = now + timedelta(days=days_buf)
 
   pct = min(100.0, (total_net_sats / target_spot) * 100) if target_spot else 0.0
-  bar_len = max(10, width - 25)
+  bar_len = max(12, width - 20)
   filled = int(round(bar_len * (pct / 100)))
   bar = "#" * filled + "-" * (bar_len - filled)
 
   lines: list[str] = []
+  lines.append("=" * width)
+  lines.append(f"  NEXT PACKAGE (${NEXT_PACKAGE_USD:.2f} W/ TAX)")
+  lines.append("=" * width)
+  lines.append(f"BTC Spot:   ${btc_price:,.2f}")
   lines.append(
-      f"NEXT ${NEXT_PACKAGE_USD:.2f} | BTC ${btc_price:,.0f} ({cb_status[:7]})"
+      f"Fleet Rate: {daily_rate_sats:.2f}/d"
+      f" (base {FLEET_DAILY_SATS:.2f} +{bonus_rate:.2f})"
   )
+  lines.append(f"Promos:     {active_promos} active / {len(purchases)} logged")
+  lines.append(f"Coinbase:   {coinbase_sats:,} sats ({cb_status[:12]})")
   lines.append(
-      f"Rate {daily_rate_sats:.1f}/d ({active_promos}/{len(purchases)})"
-      f" | Stack {total_net_sats:,}"
+      f"Net Stack:  {total_net_sats:,} sats"
+      f" (SW:{speed_wallet_sats:,} P:{net_pending:,})"
   )
-  lines.append(f"[{bar}] {pct:4.1f}% | Spot {need_spot:,} ({days_spot:.1f}d)")
-  lines.append(
-      f"Buf+{int(SPREAD_BUFFER*100)}% {target_buf:,}"
-      f" | ETA {eta_buf.strftime('%m/%d %I:%M%p')}"
-  )
+  lines.append(f"Progress:   [{bar}] {pct:5.1f}%")
+  lines.append("-" * width)
+  lines.append(f"Spot Goal:  {target_spot:,} sats")
+  lines.append(f"Remaining:  {need_spot:,} sats (~{days_spot:.1f}d)")
+  lines.append(f"ETA Spot:   {eta_spot.strftime('%b %d %I:%M%p')}")
+  lines.append("-" * width)
+  lines.append(f"Buf (+{int(SPREAD_BUFFER*100)}%): {target_buf:,} sats")
+  lines.append(f"Remaining:  {need_buf:,} sats (~{days_buf:.1f}d)")
+  lines.append(f"ETA Buf:    {eta_buf.strftime('%b %d %I:%M%p')}")
 
   if alerts:
-    lines.append(f"! {alerts[0][:width - 2]}")
+    lines.append("-" * width)
+    lines.append("ALERTS:")
+    for alert in alerts:
+      lines.append(f"! {alert[:width - 3]}")
 
   lines.append("-" * width)
-  lines.append("SEQ  DATE      DAYS   NEW RATE")
+  lines.append("NEXT PROMO DATES (PROJECTED)")
+  lines.append("-" * width)
 
   projections = project_future_promo_dates(
       now=now,
@@ -371,15 +388,16 @@ def render_dashboard(
       logged_count=len(purchases),
       package_usd=NEXT_PACKAGE_USD,
       spread_buffer=SPREAD_BUFFER,
-      count=max(future_count, term_lines),
+      count=future_count,
   )
 
-  reserved_bottom = 1
-  avail_rows = max(12, term_lines - len(lines) - reserved_bottom)
+  # Reserve 2 lines for bottom border/footer so the full list fills the viewport
+  reserved_bottom = 2
+  avail_rows = max(4, term_lines - len(lines) - reserved_bottom)
   for seq_num, eta_dt, d_needed, new_rate in projections[:avail_rows]:
     lines.append(
-        f"#{seq_num:<3} {eta_dt.strftime('%m/%d/%y')}"
-        f"  {d_needed:>4.0f}d  {new_rate:>7.2f}/d"
+        f"#{seq_num:<2} {eta_dt.strftime('%m/%d/%y')}"
+        f" ({d_needed:>4.0f}d) -> {new_rate:>6.1f}/d"
     )
 
   lines.append("=" * width)
@@ -398,8 +416,8 @@ def parse_args() -> argparse.Namespace:
   parser.add_argument(
       "--future",
       type=int,
-      default=60,
-      help="Max projected future promos to compute (default: 60).",
+      default=24,
+      help="Max projected future promos to compute (default: 24).",
   )
   parser.add_argument("--once", action="store_true", help="Run once.")
   return parser.parse_args()
